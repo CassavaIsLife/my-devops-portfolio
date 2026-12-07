@@ -1,25 +1,36 @@
-name: CI/CD Portfolio
+name: Deploy portfolio site
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'style.css'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
 
 jobs:
-  build-and-deploy:
+  deploy:
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Run HTML link checker (example)
+      - name: Assemble site
         run: |
-          echo "All tests passed!"
+          mkdir -p _site
+          cp index.html style.css _site/
+
+      - name: Check for broken links
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --no-progress _site/index.html
+          fail: true
 
       - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v3
+        uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./
+          publish_dir: ./_site
           publish_branch: gh-pages

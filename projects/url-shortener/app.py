@@ -2,16 +2,18 @@ import os
 import secrets
 import sqlite3
 import string
+import time
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
-from flask import Flask, request, jsonify, render_template_string, redirect
+from flask import Flask, Response, g, request, jsonify, render_template_string, redirect
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 app = Flask(__name__)
 DB_FILE = 'urls.db'
 
 ALPHABET = string.ascii_letters + string.digits
-RESERVED_CODES = {'health', 'stats', 'shorten', 'static'}
+RESERVED_CODES = {'health', 'stats', 'shorten', 'static', 'metrics'}
 MAX_URL_LENGTH = 2048
 
 
@@ -68,6 +70,34 @@ def normalize_url(raw):
     return url
 
 
+# ---- Prometheus metrics ----
+REQUEST_COUNT = Counter(
+    'http_requests_total', 'Total HTTP requests',
+    ['method', 'endpoint', 'status'])
+REQUEST_LATENCY = Histogram(
+    'http_request_duration_seconds', 'HTTP request latency in seconds',
+    ['method', 'endpoint'])
+URLS_SHORTENED = Counter('urls_shortened_total', 'Short URLs created')
+REDIRECTS = Counter('url_redirects_total', 'Successful short URL redirects')
+
+
+@app.before_request
+def _start_timer():
+    g.start_time = time.perf_counter()
+
+
+@app.after_request
+def _record_metrics(response):
+    # Label by route template (e.g. "/stats/<short_code>"), not the raw path,
+    # so random short codes don't create unbounded label values.
+    endpoint = request.url_rule.rule if request.url_rule else 'unmatched'
+    if endpoint != '/metrics':
+        elapsed = time.perf_counter() - g.get('start_time', time.perf_counter())
+        REQUEST_LATENCY.labels(request.method, endpoint).observe(elapsed)
+        REQUEST_COUNT.labels(request.method, endpoint, response.status_code).inc()
+    return response
+
+
 # Initialize database on startup
 init_db()
 
@@ -83,6 +113,7 @@ def home():
             <li><b>GET /&lt;short_code&gt;</b> - Redirect to original URL</li>
             <li><b>GET /stats/&lt;short_code&gt;</b> - Click statistics</li>
             <li><b>GET /health</b> - Health check</li>
+            <li><b>GET /metrics</b> - Prometheus metrics</li>
         </ul>
     ''')
 
@@ -113,6 +144,7 @@ def shorten_url():
         else:
             return jsonify({"error": "Could not generate a unique code"}), 500
 
+    URLS_SHORTENED.inc()
     return jsonify({
         "short_code": short_code,
         "short_url": f"{request.host_url}{short_code}",
@@ -130,6 +162,7 @@ def redirect_to_url(short_code):
             return jsonify({"error": "Short URL not found"}), 404
         row = conn.execute(
             "SELECT long_url FROM urls WHERE short_code = ?", (short_code,)).fetchone()
+    REDIRECTS.inc()
     return redirect(row[0], code=302)
 
 
@@ -160,6 +193,12 @@ def health():
     except sqlite3.Error:
         return jsonify({"status": "unhealthy", "database": "error"}), 503
     return jsonify({"status": "healthy", "database": "connected"}), 200
+
+
+@app.route('/metrics')
+def metrics():
+    """Prometheus scrape endpoint"""
+    return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
 
 
 if __name__ == '__main__':
