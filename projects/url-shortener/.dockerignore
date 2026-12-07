@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+test_app.py
+requirements-dev.txt
+docker-compose.yml
+prometheus.yml
+grafana/
+README.md
+.env

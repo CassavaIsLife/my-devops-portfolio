@@ -97,4 +97,21 @@ def test_collision_retry(client, monkeypatch):
 
 def test_health_reports_db_failure(client, monkeypatch):
     monkeypatch.setenv('DB_FILE', '/nonexistent_dir/x.db')
+    r = client.get('/health')
+    assert r.status_code == 503
+    assert r.get_json()['status'] == 'unhealthy'
     assert client.get('/health').status_code == 503
+
+def test_metrics_endpoint(client):
+    create(client)
+    r = client.get('/metrics')
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert 'urls_shortened_total' in body
+    assert 'http_requests_total' in body
+    # Route templates are used as labels, not raw short codes
+    assert 'endpoint="/shorten"' in body
+
+
+def test_metrics_is_reserved_code():
+    assert 'metrics' in app_module.RESERVED_CODES
